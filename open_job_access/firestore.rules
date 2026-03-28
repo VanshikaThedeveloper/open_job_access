@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helper functions ──────────────────────────────────────
+    function isLoggedIn() {
+      return request.auth != null;
+    }
+
+    // Check if caller has an admin document (is an approved admin)
+    function isApprovedAdmin() {
+      return isLoggedIn() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // Check if caller is super admin
+    function isSuperAdmin() {
+      return isLoggedIn() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin_0';
+    }
+
+    // ── Jobs ──────────────────────────────────────────────────
+    // Read: anyone (public — job seekers browse)
+    // Create: any approved admin
+    // Update/Delete: only the admin who created it, OR super admin
+    match /jobs/{jobId} {
+      allow read: if true;
+      allow create: if isApprovedAdmin();
+      allow update, delete: if isSuperAdmin() ||
+        (isApprovedAdmin() && resource.data.adminId == request.auth.uid);
+    }
+
+    // ── Applications ──────────────────────────────────────────
+    // Create: anyone (job seekers apply without auth)
+    // Read/Update: only the admin whose job it was, OR super admin
+    // Delete: super admin only
+    match /applications/{appId} {
+      allow create: if true;
+      allow read, update: if isSuperAdmin() ||
+        (isApprovedAdmin() && resource.data.adminId == request.auth.uid);
+      allow delete: if isSuperAdmin();
+    }
+
+    // ── Admin Requests ────────────────────────────────────────
+    // Create: anyone (registration form)
+    // Read/Update/Delete: super admin only
+    match /admin_requests/{reqId} {
+      allow create: if true;
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    // ── Queries ───────────────────────────────────────────────
+    // Create: anyone (public query form)
+    // Read/Update/Delete: super admin only
+    match /queries/{queryId} {
+      allow create: if true;
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    // ── Admins collection ─────────────────────────────────────
+    // Read own doc: any authenticated user (for login profile check)
+    // Read all + Write: super admin only
+    match /admins/{adminId} {
+      allow read: if isLoggedIn() && request.auth.uid == adminId;
+      allow read, write: if isSuperAdmin();
+    }
+  }
+}
